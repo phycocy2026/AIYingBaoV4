@@ -1,0 +1,18 @@
+{
+  "name": "aiyingbao-v6",
+  "version": "6.0.0",
+  "private": true,
+  "description": "AI智营宝完整仪表盘与Qwen3-VL视觉营养识别服务",
+  "main": "vision-proxy-server.js",
+  "scripts": {
+    "start": "node vision-proxy-server.js",
+    "check": "node --check vision-proxy-server.js && node --check app.js && node --check top5_translate.js && node --check database.js && node --check accounts.js && node --check account-ui.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "pg": "^8.13.0"
+  }
+}

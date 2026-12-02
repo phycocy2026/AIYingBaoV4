@@ -34,8 +34,7 @@
     if (/鸡|禽|chicken/i.test(text)) return "鸡肉类";
     if (/猪|pork/i.test(text)) return "猪肉类";
     if (/蛋|奶|egg|dairy/i.test(text)) return "蛋奶类";
-    const hit = rules.find(([pattern]) => pattern.test(text));
-    return hit ? hit[1] : "混合餐食";
+    return forbidden.test(text) ? "混合餐食" : translateTop5(text);
   }
   global.AIYingBaoLabels = { translateTop5, normalizeCategory };
 })(window);

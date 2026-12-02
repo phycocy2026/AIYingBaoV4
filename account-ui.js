@@ -1,11 +1,216 @@
-(function(){'use strict';const $=id=>document.getElementById(id);const base=new URL(window.AIYINGBAO_API_URL||localStorage.getItem('aiyingbaoApiUrl')||'https://aiyingbao2026.onrender.com/api/vision-recognition').origin;let token=sessionStorage.getItem('aiybToken')||'',meals=[];const state={restoring:false,get token(){return token;},request,refresh};window.AIAccount=state;
-async function request(path,opts={}){const activeToken=token;const res=await fetch(base+path,{method:opts.method||'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(opts.body?{body:JSON.stringify(opts.body)}:{})});const data=await res.json().catch(()=>({}));if(!res.ok){if(res.status===401&&token&&token===activeToken){clear();}throw new Error(data.error||'请求失败（'+res.status+'）');}return data;}
-function clear(){token='';sessionStorage.removeItem('aiybToken');meals=[];$('appShell').hidden=true;$('authPanel').hidden=false;$('accountEmail').textContent='';$('profileForm').reset();$('resultPanel').hidden=true;$('preview').hidden=true;$('preview').removeAttribute('src');$('uploadPrompt').hidden=false;$('recognizeButton').disabled=true;$('historyList').replaceChildren();$('dailyTotals').replaceChildren();$('weekTrend').replaceChildren();}
-async function open(){const u=await request('/api/me');$('accountEmail').textContent=u.email;$('authPanel').hidden=true;$('appShell').hidden=false;state.restoring=true;try{if(u.profile){for(const [k,v] of Object.entries(u.profile)){if($(k))$(k).value=v;}$('profileForm').dispatchEvent(new Event('submit',{cancelable:true}));}else{$('profileForm').reset();$('calorieGoal').textContent='—';$('proteinGoal').textContent='—';$('healthScore').textContent='—';}}finally{state.restoring=false;}await refresh();}
-async function enter(path){const status=$('authStatus');if(!$('authForm').reportValidity())return;const buttons=$('authForm').querySelectorAll('button');buttons.forEach(b=>b.disabled=true);try{status.textContent='正在连接服务…';const r=await request(path,{method:'POST',body:{email:$('authEmail').value,password:$('authPassword').value}});token=r.token;sessionStorage.setItem('aiybToken',token);$('authPassword').value='';await open();status.textContent='';}catch(e){status.textContent=e.message;}finally{buttons.forEach(b=>b.disabled=false);}}
-$('authForm').addEventListener('submit',e=>{e.preventDefault();enter('/api/login');});$('registerButton').addEventListener('click',()=>enter('/api/register'));$('logoutButton').addEventListener('click',async()=>{try{await request('/api/logout',{method:'POST'});clear();location.reload();}catch(e){alert(e.message);}});
-const day=d=>{const x=new Date(d);return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`;};const fields=[['calories','热量 kcal'],['protein','蛋白质 g'],['carbs','碳水 g'],['fat','脂肪 g']];function total(rows,key){return Math.round(rows.reduce((a,m)=>a+(Number(m.result?.nutrition?.[key])||0),0)*10)/10;}
-function el(tag,text){const x=document.createElement(tag);if(text!==undefined)x.textContent=text;return x;}
-function render(){const today=day(new Date()),filter=$('historyDate').value;const daily=meals.filter(m=>day(m.created_at)===today);$('dailyTotals').replaceChildren(...fields.map(([k,label])=>{const d=el('div');d.append(el('b',total(daily,k)),el('small',label));return d;}));const days=Array.from({length:7},(_,i)=>{let d=new Date();d.setDate(d.getDate()-6+i);let k=day(d);return {k,n:total(meals.filter(m=>day(m.created_at)===k),'calories')};});const max=Math.max(1,...days.map(x=>x.n));$('weekTrend').replaceChildren(...days.map(x=>{const d=el('div'),bar=el('i');bar.style.width=(100*x.n/max)+'%';d.append(el('span',x.k.slice(5)),bar,el('b',x.n+' kcal'));return d;}));const list=meals.filter(m=>!filter||day(m.created_at)===filter);$('historyList').replaceChildren(...list.map(m=>{const d=el('article');d.className='history-item';const heading=el('strong',m.result.foodCategory+' · '+new Date(m.created_at).toLocaleString('zh-CN'));const summary=el('p',fields.map(([k,l])=>l+' '+(m.result.nutrition?.[k]??'—')).join(' / '));const ingredients=el('p','食材：'+(m.result.ingredients||[]).join('、'));const details=el('details');details.append(el('summary','识别详情'),el('p','可信度：'+Math.round((m.result.confidence||0)*100)+'%'),el('p',(m.result.top5||[]).map(x=>x.name+' '+x.score+'%').join(' / ')));const del=el('button','删除');del.className='secondary';del.onclick=async()=>{if(confirm('确认删除此条饮食记录？'))try{await request('/api/meals/'+m.id,{method:'DELETE'});await refresh();}catch(e){alert(e.message);}};d.append(heading,summary,ingredients,details,del);return d;}));if(!list.length)$('historyList').append(el('p','暂无记录'));}
-async function refresh(){try{const activeToken=token;const r=await request('/api/meals');if(activeToken!==token)return;meals=r.meals;render();$('historyStatus').textContent='显示最近 '+meals.length+' 条记录（最多1000条）';}catch(e){$('historyStatus').textContent=e.message;}}
-$('refreshHistory').onclick=refresh;$('historyDate').onchange=render;$('clearDate').onclick=()=>{$('historyDate').value='';render();};if(token)open().catch(e=>{$('authStatus').textContent=e.message;});})();
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const API_URL = window.AIYINGBAO_API_URL || localStorage.getItem('aiyingbaoApiUrl') || 'https://aiyingbao-v6.onrender.com/api/vision-recognition';
+  const API_BASE = new URL(API_URL, window.location.href).origin;
+  const KEYS = { profile: 'aiyb_v51_guest_profile', meals: 'aiyb_v51_guest_meals', token: 'aiybToken' };
+  const PROFILE_FIELDS = ['gender','age','height','weight','goal','activity','steps','audience','cardioSubtype','renalStatus','personalProtein'];
+  const NUTRIENTS = [['calories','热量 kcal'],['protein','蛋白质 g'],['carbs','碳水 g'],['fat','脂肪 g']];
+  let token = sessionStorage.getItem(KEYS.token) || '';
+  let cloudMeals = [];
+  let cloudMode = false;
+  let profileTimer = null;
+  let busy = false;
+  let suppressProfileSave = false;
+
+  function readLocal(key, fallback) {
+    try { const value = localStorage.getItem(key); return value ? JSON.parse(value) : fallback; }
+    catch { return fallback; }
+  }
+  function writeLocal(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+    catch { setStatus('浏览器本地存储空间不足，部分记录可能无法保存。'); return false; }
+  }
+  function localMeals() { const v = readLocal(KEYS.meals, []); return Array.isArray(v) ? v : []; }
+  function getProfile() {
+    const profile = {};
+    PROFILE_FIELDS.forEach(id => { const el = $(id); if (el) profile[id] = el.value; });
+    return profile;
+  }
+  function restoreProfile(profile) {
+    if (!profile || typeof profile !== 'object') return;
+    PROFILE_FIELDS.forEach(id => { if ($(id) && profile[id] !== undefined && profile[id] !== null) $(id).value = profile[id]; });
+    suppressProfileSave = true;
+    ['audience','cardioSubtype','renalStatus','gender','age','height','weight','goal','activity','steps','personalProtein'].forEach(id => {
+      const el = $(id); if (el) el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    suppressProfileSave = false;
+  }
+  function saveProfile() {
+    if (suppressProfileSave) return;
+    const profile = getProfile();
+    if (!token) writeLocal(KEYS.profile, profile);
+    if (token) {
+      clearTimeout(profileTimer);
+      profileTimer = setTimeout(() => request('/api/profile', { method: 'POST', body: { profile } }).catch(e => setStatus('云端档案暂未同步：' + e.message)), 800);
+    }
+  }
+  function setStatus(message) { const el = $('historyStatus'); if (el) el.textContent = message; }
+  function setMode(isCloud, email) {
+    cloudMode = !!isCloud;
+    $('accountMode').textContent = cloudMode ? '已登录' : '游客体验';
+    $('accountMode').classList.toggle('mode-chip-user', cloudMode);
+    $('accountOpen').hidden = cloudMode;
+    $('logoutButton').hidden = !cloudMode;
+    $('logoutButton').textContent = cloudMode ? '退出登录' : '退出登录';
+    $('historyIntro').textContent = cloudMode
+      ? '当前显示账户云端记录，可在其他设备登录后继续查看。'
+      : '游客记录仅保存在当前浏览器；注册或登录后可选择同步到个人账户。';
+    if (email) $('accountMode').title = email;
+  }
+  function getAuthHeaders() { return token ? { Authorization: 'Bearer ' + token } : {}; }
+  async function request(path, options = {}) {
+    const headers = { 'Content-Type': 'application/json', ...getAuthHeaders(), ...(options.headers || {}) };
+    const response = await fetch(API_BASE + path, {
+      method: options.method || 'GET', headers,
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {})
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (response.status === 401 && token) clearSessionToGuest();
+      throw new Error(data.error || '请求失败（' + response.status + '）');
+    }
+    return data;
+  }
+  function formatDate(value) {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '时间未知';
+    return d.toLocaleString('zh-CN', { year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' });
+  }
+  function dayKey(value) {
+    const d = new Date(value); if (Number.isNaN(d.getTime())) return '';
+    return [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-');
+  }
+  function node(tag, value) { const el = document.createElement(tag); if (value !== undefined) el.textContent = value; return el; }
+  function mealResult(meal) { return meal.result || meal; }
+  function nutrientTotal(rows, key) {
+    return Math.round(rows.reduce((sum, meal) => sum + (Number(mealResult(meal).nutrition?.[key]) || 0), 0) * 10) / 10;
+  }
+  function renderHistory() {
+    const rows = cloudMode ? cloudMeals : localMeals();
+    const filter = $('historyDate').value;
+    const today = dayKey(new Date());
+    const todayRows = rows.filter(m => dayKey(m.created_at || m.createdAt) === today);
+    $('dailyTotals').replaceChildren(...NUTRIENTS.map(([key,label]) => {
+      const card = node('div'); card.append(node('b', String(nutrientTotal(todayRows,key))), node('small',label)); return card;
+    }));
+    const trend = Array.from({length:7}, (_,i) => { const d = new Date(); d.setDate(d.getDate() - 6 + i); const k = dayKey(d); return { day:k.slice(5), calories:nutrientTotal(rows.filter(m => dayKey(m.created_at || m.createdAt) === k),'calories') }; });
+    const max = Math.max(1, ...trend.map(x => x.calories));
+    $('weekTrend').replaceChildren(...trend.map(item => {
+      const row = node('div'); row.className = 'week-row';
+      const bar = node('i'), fill = node('b'); fill.style.width = (item.calories / max * 100) + '%'; bar.append(fill);
+      row.append(node('span',item.day),bar,node('strong',item.calories + ' kcal')); return row;
+    }));
+    const filtered = rows.filter(m => !filter || dayKey(m.created_at || m.createdAt) === filter);
+    const list = filtered.map(meal => {
+      const result = mealResult(meal), nutrition = result.nutrition || {};
+      const article = node('article'); article.className = 'history-item';
+      article.append(node('strong',(result.foodCategory || '餐食') + ' · ' + formatDate(meal.created_at || meal.createdAt)));
+      article.append(node('p',NUTRIENTS.map(([key,label]) => label + ' ' + (nutrition[key] ?? '—')).join(' / ')));
+      article.append(node('p','可见食材：' + ((result.ingredients || []).join('、') || '未提供')));
+      const details = node('details'); details.append(node('summary','查看识别详情'));
+      details.append(node('p','可信度：' + (Number(result.confidence) <= 1 ? (Number(result.confidence)||0)*100 : Number(result.confidence)||0).toFixed(1) + '%'));
+      details.append(node('p','Top-5：' + ((result.top5 || []).map(x => (x.name || '') + ' ' + (x.score ?? '') + '%').join('；') || '无')));
+      article.append(details);
+      const del = node('button','删除记录'); del.type = 'button'; del.className = 'secondary delete-meal';
+      del.addEventListener('click', async () => {
+        if (!confirm('确定删除这条饮食记录吗？')) return;
+        try {
+          if (cloudMode) { await request('/api/meals/' + encodeURIComponent(meal.id), { method:'DELETE' }); await refreshCloudHistory(); }
+          else { writeLocal(KEYS.meals, localMeals().filter(x => x.id !== meal.id)); renderHistory(); }
+        } catch (e) { setStatus('删除失败：' + e.message); }
+      });
+      article.append(del); return article;
+    });
+    $('historyList').replaceChildren(...list);
+    if (!filtered.length) $('historyList').append(node('p','暂无饮食记录。完成一次餐食识别后，记录会自动显示在这里。'));
+    if (!cloudMode) setStatus('游客本地记录：' + rows.length + ' 条。仅当前浏览器可见。');
+    else setStatus('账户云端记录：' + rows.length + ' 条。');
+  }
+  async function refreshCloudHistory() {
+    if (!token) return;
+    const result = await request('/api/meals');
+    cloudMeals = Array.isArray(result.meals) ? result.meals : [];
+    renderHistory();
+  }
+  async function recordMeal(result) {
+    const entry = { id: result.mealId || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()), created_at: new Date().toISOString(), result: {
+      foodCategory: result.foodCategory || '混合餐食', ingredients: Array.isArray(result.ingredients) ? result.ingredients : [], nutrition: result.nutrition || {}, confidence: result.confidence || 0, top5: Array.isArray(result.top5) ? result.top5 : []
+    }};
+    if (token) {
+      try {
+        if (!result.mealId) await request('/api/meals', { method:'POST', body:{ result:entry.result, created_at:entry.created_at } });
+        await refreshCloudHistory();
+      } catch (e) { setStatus('云端记录保存失败：' + e.message + '。本条结果暂未加入云端历史。'); }
+    } else {
+      const rows = localMeals(); rows.unshift(entry); writeLocal(KEYS.meals, rows.slice(0,500)); renderHistory();
+    }
+  }
+  async function syncGuestData() {
+    const rows = localMeals();
+    const profile = readLocal(KEYS.profile, null);
+    if (profile) { await request('/api/profile', { method:'POST', body:{ profile } }); localStorage.removeItem(KEYS.profile); }
+    if (rows.length) {
+      await request('/api/meals/import', { method:'POST', body:{ meals: rows.slice(0,500).map(m => ({ result:mealResult(m), created_at:m.created_at || m.createdAt })) } });
+      writeLocal(KEYS.meals, []);
+    }
+  }
+  function openModal() { $('accountModal').hidden = false; $('authStatus').textContent = '游客可直接使用全部核心功能；登录后可同步个人记录。'; $('authEmail').focus(); }
+  function closeModal() { $('accountModal').hidden = true; }
+  function clearSessionToGuest() {
+    token = ''; sessionStorage.removeItem(KEYS.token); cloudMeals = []; setMode(false);
+    restoreProfile(readLocal(KEYS.profile, null)); renderHistory();
+  }
+  async function openAccount() {
+    const me = await request('/api/me');
+    setMode(true, me.email || '');
+    if (me.profile) restoreProfile(me.profile);
+    else { $('profileForm').reset(); restoreProfile(getProfile()); }
+    await refreshCloudHistory();
+    closeModal();
+  }
+  async function authenticate(path) {
+    if (busy) return;
+    if (!$('authForm').reportValidity()) return;
+    busy = true; $('loginButton').disabled = true; $('registerButton').disabled = true;
+    $('authStatus').textContent = '正在连接账户服务…';
+    try {
+      const result = await request(path, { method:'POST', body:{ email:$('authEmail').value.trim(), password:$('authPassword').value } });
+      token = result.token; sessionStorage.setItem(KEYS.token, token); $('authPassword').value = '';
+      const pending = localMeals();
+      const hasLocalProfile = !!readLocal(KEYS.profile, null);
+      if ((pending.length || hasLocalProfile) && confirm('检测到本地游客数据：' + pending.length + ' 条饮食记录' + (hasLocalProfile ? '及一份身体档案' : '') + '。是否同步到当前账户？同步成功后会清除本地饮食记录副本。')) {
+        $('authStatus').textContent = '正在同步游客档案和饮食记录…';
+        await syncGuestData();
+      }
+      await openAccount();
+    } catch (e) {
+      $('authStatus').textContent = e.message;
+      if (token) { token = ''; sessionStorage.removeItem(KEYS.token); }
+    } finally { busy = false; $('loginButton').disabled = false; $('registerButton').disabled = false; }
+  }
+  async function logout() {
+    try { if (token) await request('/api/logout',{method:'POST',body:{}}); }
+    catch (e) { console.warn('Logout request failed:',e.message); }
+    token = ''; sessionStorage.removeItem(KEYS.token); cloudMeals = []; setMode(false);
+    restoreProfile(readLocal(KEYS.profile,null)); renderHistory();
+    setStatus('已退出账户，当前以游客模式继续使用。游客记录仍保留在本地浏览器。');
+  }
+
+  $('accountOpen').addEventListener('click',openModal);
+  $('accountClose').addEventListener('click',closeModal);
+  $('accountModal').addEventListener('click',e => { if (e.target === $('accountModal')) closeModal(); });
+  $('authForm').addEventListener('submit',e => { e.preventDefault(); authenticate('/api/login'); });
+  $('registerButton').addEventListener('click',() => authenticate('/api/register'));
+  $('logoutButton').addEventListener('click',logout);
+  $('refreshHistory').addEventListener('click',() => cloudMode ? refreshCloudHistory().catch(e => setStatus(e.message)) : renderHistory());
+  $('historyDate').addEventListener('change',renderHistory);
+  $('clearDate').addEventListener('click',() => { $('historyDate').value=''; renderHistory(); });
+  PROFILE_FIELDS.forEach(id => { if ($(id)) ['input','change'].forEach(evt => $(id).addEventListener(evt,saveProfile)); });
+
+  window.AIAccount = { getAuthHeaders, recordMeal, saveProfile, refreshHistory: () => cloudMode ? refreshCloudHistory() : renderHistory(), get loggedIn(){return !!token;} };
+  setMode(false);
+  restoreProfile(readLocal(KEYS.profile,null));
+  renderHistory();
+  if (token) openAccount().catch(e => { console.warn('Session restore failed:',e.message); clearSessionToGuest(); });
+})();
